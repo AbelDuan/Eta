@@ -171,14 +171,19 @@ internal fun AgentOverlayGlow(
             val density = this.density
             val inset = 1.5f * density
             // 光带沿屏幕轮廓的连续曲线走：路径向内收 inset，转角同步减小，保证与屏幕边缘等距。
-            val edge = Path().apply {
-                addSquircleRect(
-                    width = size.width - inset * 2,
-                    height = size.height - inset * 2,
-                    cornerRadius = (corners.radius - inset).coerceAtLeast(0f),
+            // 折叠屏内外屏四角不对称（如外屏左侧 28px、右侧 154px），必须按角分别取半径，
+            // 否则统一取最大值会把小圆角的那一侧也画成大圆角。
+            val edge = android.graphics.Path().apply {
+                val tl = (corners.topLeft - inset).coerceAtLeast(0f)
+                val tr = (corners.topRight - inset).coerceAtLeast(0f)
+                val br = (corners.bottomRight - inset).coerceAtLeast(0f)
+                val bl = (corners.bottomLeft - inset).coerceAtLeast(0f)
+                addRoundRect(
+                    android.graphics.RectF(inset, inset, size.width - inset, size.height - inset),
+                    floatArrayOf(tl, tl, tr, tr, br, br, bl, bl),
+                    android.graphics.Path.Direction.CW,
                 )
-                translate(Offset(inset, inset))
-            }.asAndroidPath()
+            }
             drawIntoCanvas { canvas ->
                 if (!running) {
                     val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {

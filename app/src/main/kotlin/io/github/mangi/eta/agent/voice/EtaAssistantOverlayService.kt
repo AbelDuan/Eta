@@ -215,7 +215,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         entryShownUptimeMs = 0L
         EtaAssistantScreenContexts.release(entryScreenContext?.id)
         entryScreenContext = null
-        cancelCurrentRun()
+        cancelCurrentRun(keepInBackground = activeRunId != null)
         removeWindow()
         scope.cancel()
         cancellationExecutor.shutdown()
@@ -245,7 +245,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         }
         dismissalJob?.cancel()
         dismissalJob = null
-        cancelCurrentRun()
+        cancelCurrentRun(keepInBackground = activeRunId != null)
         if (entryScreenContext?.id != screenContextId) {
             EtaAssistantScreenContexts.release(entryScreenContext?.id)
             entryScreenContext = EtaAssistantScreenContexts.find(screenContextId)
@@ -713,14 +713,14 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         }
     }
 
-    private fun cancelCurrentRun() {
+    private fun cancelCurrentRun(keepInBackground: Boolean = false) {
         playback.stop()
         speechInput.cancel()
         speechState = EtaSpeechState()
         val runId = activeRunId ?: return
         flushPendingDelta(runId)
         activeRunId = null
-        requestRuntimeCancellation(runId)
+        if (!keepInBackground) requestRuntimeCancellation(runId)
         runJob?.cancel()
         runJob = null
     }
@@ -826,7 +826,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         entryGeneration++
         EtaAssistantScreenContexts.release(entryScreenContext?.id)
         entryScreenContext = null
-        cancelCurrentRun()
+        cancelCurrentRun(keepInBackground = activeRunId != null)
         handoffExitRequested = true
         dismissalJob = scope.launch(Dispatchers.Main.immediate) {
             delay(HANDOFF_EXIT_DURATION_MS)
