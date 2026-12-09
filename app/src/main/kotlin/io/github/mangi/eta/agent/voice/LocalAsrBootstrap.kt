@@ -29,7 +29,9 @@ internal object LocalAsrBootstrap {
             if (now - last < MIN_INTERVAL_MS) return@thread
             if (!lastAttemptAt.compareAndSet(last, now)) return@thread
             runCatching {
-                ProcessBuilder("su", "-c", "sh $SCRIPT")
+                // 把当前主进程 PID 交给服务：Eta 消失后服务自行退出，不留后台孤儿
+                val ownerPid = android.os.Process.myPid()
+                ProcessBuilder("su", "-c", "sh $SCRIPT $ownerPid")
                     .redirectErrorStream(true)
                     .start()
                     .waitFor()
