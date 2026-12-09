@@ -67,8 +67,10 @@ internal class AgentExecutionService : Service() {
 
     override fun onDestroy() {
         if (instance === this) instance = null
-        // 销毁时同样收回本服务拥有的任务。回收在独立有界工作线程上完成，不阻塞 Main。
-        stopQueue.close(leases.drainOwner(owner))
+        // 不在销毁时 drain：lease 由 run 正常结束时的 release 收回。
+        // 旧实例若在 run 进行中被 stopSelf 或系统回收，drain 会直接把刚起来的任务取消掉
+        // （表现为浮层转几秒圈就停、会话里只有一条 stopped）。
+        stopQueue.close(emptyList())
         super.onDestroy()
     }
 
