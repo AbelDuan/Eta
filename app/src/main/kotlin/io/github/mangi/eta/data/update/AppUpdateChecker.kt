@@ -87,6 +87,8 @@ internal object AppUpdateChecker {
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    private const val LATEST_RELEASE_URL = "https://api.github.com/repos/Mangi-11/Eta/releases/latest"
+    // 自签发布：更新检查必须指向自建 Release。指向上游会把用户引到官方签名包，
+    // 下载后证书与本机不一致，覆盖安装必然失败。
+    private const val LATEST_RELEASE_URL = "https://api.github.com/repos/AbelDuan/Eta/releases/latest"
     private const val USER_AGENT = "Eta-Update-Checker"
 }

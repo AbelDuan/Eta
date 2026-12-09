@@ -29,6 +29,16 @@ require(buildMetadata == null || buildMetadata.matches(Regex("[0-9A-Za-z.-]+")))
 }
 val buildMetadataSuffix = buildMetadata?.let { "+$it" }.orEmpty()
 
+// 覆盖安装的硬约束：新包的 versionCode 不得小于设备上已安装的版本，否则 PackageManager
+// 直接以 INSTALL_FAILED_VERSION_DOWNGRADE 拒绝。基线取最近一次已安装/已发布的编码，
+// CI 或本地可用 -Peta.versionCode=<yyyyMMddNN> 递增。
+val publishedVersionCode = 2026112501L
+val versionCodeOverride = providers.gradleProperty("eta.versionCode").orNull?.toLongOrNull()
+require(versionCodeOverride == null || versionCodeOverride >= publishedVersionCode) {
+    "eta.versionCode=$versionCodeOverride 小于已发布基线 $publishedVersionCode，覆盖安装会被系统拒绝"
+}
+val effectiveVersionCode = (versionCodeOverride ?: publishedVersionCode).toInt()
+
 android {
     namespace = "io.github.mangi.eta"
     compileSdk {
@@ -42,8 +52,9 @@ android {
         applicationId = "io.github.mangi.eta"
         minSdk = 34
         targetSdk = 37
-        // versionCode 规则：yyyyMMdd + 两位当日序号（01 起），发版时随 versionName 一起手动递增。
-        versionCode = 2026112501
+        // versionCode 规则：yyyyMMdd + 两位当日序号（01 起），发版时随 versionName 一起手动递增；
+        // CI 用 -Peta.versionCode=... 覆盖，低于 publishedVersionCode 会在配置阶段直接失败。
+        versionCode = effectiveVersionCode
         versionName = "4.0.0"
 
         ndk {
@@ -59,6 +70,11 @@ android {
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
+                // 证书本身不因签名方案变化而变：v2 保底，v3 为将来 apksigner rotate
+                // 生成的 lineage 留出位置（Android 9+ 覆盖安装依赖 v3 的 proof-of-rotation）。
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
@@ -69,6 +85,12 @@ android {
             versionNameSuffix = "-debug" + buildMetadataSuffix
             isMinifyEnabled = false
             isPseudoLocalesEnabled = true
+            // 默认 debug 签名走 runner 的 ~/.android/debug.keystore，每个全新 runner 都会
+            // 重新生成一对密钥，导致上一版 Debug 包永远无法覆盖安装。这里统一钉到同一张
+            // 发布证书，Debug/Release 之间也可以互相覆盖（versionCode 仍需单调）。
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         release {
             versionNameSuffix = buildMetadataSuffix

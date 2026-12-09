@@ -115,7 +115,19 @@ jobs:
             exit 1
           fi
 
-          "$apksigner_path" verify "${release_apks[0]}"
+          # 签名基线：覆盖安装只认证书，不认 keystore 文件名。任何一个产物换了证书，
+          # 设备上都只能先卸载再装（/data 之外全部丢失首装状态），因此在这里硬失败。
+          expected_cert="5c83ce1289c65874782b9ebdbafe6ff97d5cda3d2a83fc9990e2f010991e6862"
+          for apk in "${debug_apks[0]}" "${release_apks[0]}"; do
+            "$apksigner_path" verify "$apk" > /dev/null
+            cert="$("$apksigner_path" verify --print-certs "$apk" \
+              | awk -F': ' '/certificate SHA-256 digest/ {print $2; exit}' \
+              | tr -d ':' | tr 'A-F' 'a-f')"
+            if [[ "$cert" != "$expected_cert" ]]; then
+              echo "::error::$(basename "$apk") 证书 SHA-256=$cert 与基线 $expected_cert 不一致，覆盖安装会失败。"
+              exit 1
+            fi
+          done
 
           # 发版标签必须与 versionName 一致，避免标签与安装包版本错位
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
