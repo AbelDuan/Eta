@@ -101,6 +101,10 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     private val lifecycleRegistry = LifecycleRegistry(this)
     private val savedStateRegistryController = SavedStateRegistryController.create(this)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // 任务运行必须与悬浮窗解耦：scope 会随 service 销毁被 cancel，而 runtimeClient.run 在
+    // 发出请求前还要读配置、抓屏幕快照，一旦在准备阶段被取消，请求根本到不了 runtime，
+    // 会话就被建成一条空记录（表现为浮层没下文、重进 App 只看到「停止」）。
+    private val runScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cancellationExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "EtaAssistantRuntimeCancel")
     }
@@ -528,7 +532,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             ),
         )
         updateSoftInput(visible = false)
-        runJob = scope.launch {
+        runJob = runScope.launch {
             val speechConfig = if (fromSpeech) SpeechSettingsRepository.settings() else null
             val screen = capture?.snapshot() ?: EtaAssistantScreenContext.Snapshot()
             val runImages = listOfNotNull(screen.image)
@@ -720,8 +724,11 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         val runId = activeRunId ?: return
         flushPendingDelta(runId)
         activeRunId = null
-        if (!keepInBackground) requestRuntimeCancellation(runId)
-        runJob?.cancel()
+        // keepInBackground 时连协程一起保留：此时请求可能还没发出去，取消就等于放弃任务。
+        if (!keepInBackground) {
+            requestRuntimeCancellation(runId)
+            runJob?.cancel()
+        }
         runJob = null
     }
 

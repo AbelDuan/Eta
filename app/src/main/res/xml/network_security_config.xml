@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true" />
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <!-- 系统 CA 照旧；额外信任打包在 APK 内的本机 ASR 自签 CA，
+                 这样 127.0.0.1:8443 的 HTTPS 不需要往系统信任库挂证书。 -->
+            <certificates src="system" />
+            <certificates src="@raw/eta_local_ca" />
+        </trust-anchors>
+    </base-config>
 </network-security-config>

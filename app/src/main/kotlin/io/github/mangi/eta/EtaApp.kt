@@ -7,6 +7,7 @@ import android.os.Looper
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
+import io.github.mangi.eta.agent.voice.LocalAsrBootstrap
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AppStrings
 import java.util.concurrent.CopyOnWriteArraySet
@@ -35,6 +36,8 @@ class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
             return
         }
         container = AppContainer(this).also(AppContainer::initialize)
+        // 本地 ASR 服务只在本机跑，失败不影响其它功能
+        LocalAsrBootstrap.ensure()
         XposedServiceHelper.registerListener(this)
     }
 
