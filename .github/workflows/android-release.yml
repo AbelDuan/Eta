@@ -120,9 +120,13 @@ jobs:
           expected_cert="5c83ce1289c65874782b9ebdbafe6ff97d5cda3d2a83fc9990e2f010991e6862"
           for apk in "${debug_apks[0]}" "${release_apks[0]}"; do
             "$apksigner_path" verify "$apk" > /dev/null
+            # 不依赖前缀与分隔符：build-tools 37 的 apksigner 输出是
+            # "Signer #1: certificate SHA-256 digest: xx:xx..."，旧版没有那个冒号。
+            # 直接抓 32 组十六进制对（SHA-256 = 32 字节），SHA-1/MD5 的行位数不同不会误匹配。
             cert="$("$apksigner_path" verify --print-certs "$apk" \
-              | awk -F': ' '/certificate SHA-256 digest/ {print $2; exit}' \
-              | tr -d ':' | tr 'A-F' 'a-f')"
+              | tr -d ':' | grep -m1 -oE '[0-9A-Fa-f]{64}' \
+              | tr 'A-F' 'a-f')" || true
+            echo "    $(basename "$apk") cert-sha256=${cert:-<空>}"
             if [[ "$cert" != "$expected_cert" ]]; then
               echo "::error::$(basename "$apk") 证书 SHA-256=$cert 与基线 $expected_cert 不一致，覆盖安装会失败。"
               exit 1

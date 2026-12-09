@@ -51,10 +51,11 @@ for apk in "${apks[@]:-}"; do
   fi
   out="$("$APKSIGNER" verify --print-certs "$apk" 2>&1)" || {
     echo "FAIL apk 签名校验不通过: $apk"; echo "$out" | sed 's/^/     /'; fail=1; continue; }
-  cert="$(printf '%s\n' "$out" \
-          | awk -F': ' '/certificate SHA-256 digest/ {print $2; exit}' \
-          | tr -d ':' | tr 'A-F' 'a-f')"
-  subject="$(printf '%s\n' "$out" | awk -F': ' '/certificate DN/ {print $2; exit}')"
+  # 兼容两种输出：Debian 版无冒号分组，build-tools 37 带冒号和 "Signer #1:" 前缀。
+  # 先删掉所有冒号，再取第一段 64 位十六进制（SHA-256）；SHA-1(40)/MD5(32) 不会误匹配。
+  cert="$(printf '%s\n' "$out" | tr -d ':' | grep -m1 -oE '[0-9A-Fa-f]{64}' \
+          | tr 'A-F' 'a-f')" || true
+  subject="$(printf '%s\n' "$out" | sed -n 's/.*certificate DN: *//p' | head -1)"
   if [[ "$cert" == "$EXPECTED_CERT_SHA256" && "$subject" == *"$EXPECTED_SUBJECT_HINT"* ]]; then
     echo "OK   apk       $apk  cert-sha256=$cert  dn=\"$subject\""
   else
