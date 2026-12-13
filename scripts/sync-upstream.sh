@@ -13,15 +13,17 @@ cd "$(dirname "$0")/.."
 UPSTREAM_URL="${UPSTREAM_URL:-https://github.com/Mangi-11/Eta.git}"
 # github.com 直连不通时用镜像；镜像地址 = 前缀 + 原 URL
 UPSTREAM_MIRROR="${UPSTREAM_MIRROR:-https://gh-proxy.com/}"
+# github.com 直连有时握手后卡住不返回，必须带超时，否则 --check 会一直挂着
+FETCH_TIMEOUT="${FETCH_TIMEOUT:-45}"
 
 fetch_upstream() {
   if ! git remote get-url upstream > /dev/null 2>&1; then
     git remote add upstream "$UPSTREAM_URL"
   fi
-  if ! git fetch --quiet upstream main; then
+  if ! timeout "$FETCH_TIMEOUT" git fetch --quiet upstream main; then
     echo "直连 $UPSTREAM_URL 失败，改用镜像 $UPSTREAM_MIRROR" >&2
     git remote set-url upstream "${UPSTREAM_MIRROR}${UPSTREAM_URL}"
-    git fetch --quiet upstream main
+    timeout "$FETCH_TIMEOUT" git fetch --quiet upstream main
   fi
 }
 
@@ -56,12 +58,12 @@ compare() {
   # CI 从这一行取上游版本，格式固定，勿改
   echo "UPSTREAM_VERSION=${up% *}/${up#* }"
   if [[ "$up" == "$local_" ]]; then
-    echo "版本标识一致：versionName/versionCode = ${local_/ /\/}"
+    echo "版本标识一致：versionName/versionCode = ${local_% *}/${local_#* }"
     return 0
   fi
   echo "版本标识漂移：" >&2
-  echo "  上游 upstream/main : ${up/ /\//}" >&2
-  echo "  本仓库 HEAD        : ${local_/ /\//}" >&2
+  echo "  上游 upstream/main : ${up% *}/${up#* }" >&2
+  echo "  本仓库 HEAD        : ${local_% *}/${local_#* }" >&2
   return 1
 }
 

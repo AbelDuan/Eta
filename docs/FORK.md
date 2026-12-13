@@ -39,6 +39,9 @@ bash scripts/sync-upstream.sh            # fetch 上游 main → 合并 → 校�
 bash scripts/sync-upstream.sh --check    # 只比对版本，CI/本地随时可用
 ```
 
+`github.com` 直连偶尔握手后卡住，脚本对 fetch 设了 `FETCH_TIMEOUT`（默认 45s），超时就换
+`gh-proxy.com` 镜像重试；两个值都能用环境变量覆盖。
+
 冲突处理原则：
 
 1. **版本号、签名、构建配置冲突一律取上游**，本仓库只在自己的补丁文件里保留差异。
@@ -64,3 +67,7 @@ git tag v<上游 versionName> && git push origin v<上游 versionName>   # 标�
 
 标签构建会再跑一次 `draft-release`，在 Release 草稿里放 `Eta-v<versionName>.apk`；
 手动发布后，App 内更新检查才会看到它。
+
+推送注意：本机推 `github.com` 时大包会被中断（`GnuTLS recv error` / `Empty reply from server`），
+必须先设 `git config http.postBuffer 1048576` 让 git 走分块传输；认证用 `~/.dsh/ACCOUNT.md`
+里的 PAT（`https://x-access-token:<PAT>@github.com/AbelDuan/Eta.git`），不要把 token 写进 `.git/config` 长期留存。
