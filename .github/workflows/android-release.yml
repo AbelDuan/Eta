@@ -83,13 +83,10 @@ jobs:
           ETA_RELEASE_STORE_PASSWORD: ${{ secrets.ETA_RELEASE_STORE_PASSWORD }}
           ETA_RELEASE_KEY_ALIAS: ${{ secrets.ETA_RELEASE_KEY_ALIAS }}
           ETA_RELEASE_KEY_PASSWORD: ${{ secrets.ETA_RELEASE_KEY_PASSWORD }}
-        # 发版标签保持纯净版本名；其余构建追加 +<短提交号>，与已发布版本区分
+        # 本仓库与上游同版本号：构建不再追加 +<短提交号>，装到设备上的 versionName
+        # 必须和上游一致（更新检查按版本比对）；具体提交由 Actions 记录与 Release 说明承担。
         run: |
-          metadata_arg=()
-          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
-            metadata_arg=("-Peta.buildMetadata=${GITHUB_SHA::7}")
-          fi
-          ./gradlew --no-daemon --no-configuration-cache "${metadata_arg[@]}" \
+          ./gradlew --no-daemon --no-configuration-cache \
             :app:assembleDebug :app:assembleRelease
 
       - name: 验证并整理 APK

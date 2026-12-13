@@ -14,8 +14,9 @@
 | 签名 | 本仓库自有证书 `5c83ce12…e6862` | CI 校验，换证书等于所有用户要重装 |
 
 `versionCode` 实际取 `publishedVersionCode`，仍可用 `-Peta.versionCode=<yyyyMMddNN>` 覆盖，
-但覆盖值不得低于基线（`PackageManager` 不接受降级安装）。CI 不传这个参数，所以发出来的包
-版本号与上游完全一致。
+但覆盖值不得低于基线（`PackageManager` 不接受降级安装）。CI 不传这个参数，也去掉了上游在
+非标签构建上追加的 `+<sha>` 构建元数据，所以装到设备上的 `versionName` / `versionCode`
+与上游完全一致。
 
 ## 本仓库的补丁
 
