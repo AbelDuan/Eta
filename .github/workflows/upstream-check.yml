@@ -1,0 +1,63 @@
+name: Upstream Check
+
+# 每周一 09:00（Asia/Shanghai）比对上游 Mangi-11/Eta 的 versionName / versionCode，
+# 漂移时开 issue 提醒合入。手动触发：Actions → Upstream Check → Run workflow。
+
+on:
+  schedule:
+    - cron: "0 1 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  drift:
+    name: 上游版本漂移检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: 比较版本标识
+        id: check
+        run: |
+          set +e
+          bash scripts/sync-upstream.sh --check > drift.log 2>&1
+          rc=$?
+          set -e
+          cat drift.log
+          if [[ $rc -eq 0 ]]; then
+            echo "drift=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "drift=true" >> "$GITHUB_OUTPUT"
+          fi
+          version="$(sed -n 's/^UPSTREAM_VERSION=//p' drift.log | head -1)"
+          echo "upstream_version=${version:-未知}" >> "$GITHUB_OUTPUT"
+
+      - name: 开 issue 提醒合入
+        if: steps.check.outputs.drift == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          UPSTREAM_VERSION: ${{ steps.check.outputs.upstream_version }}
+        run: |
+          set -euo pipefail
+          title="上游 Eta 更新到 ${UPSTREAM_VERSION}"
+          # 同一版本只提醒一次：已有同名 open issue 就只补一条评论
+          existing="$(gh issue list --state open --search "in:title ${title}" \
+            --json number,title --jq ".[] | select(.title == \"${title}\") | .number" | head -1)"
+          body="$(printf '%s\n\n%s\n' \
+            "上游 Mangi-11/Eta 的版本标识已变，本仓库还停在旧版本。" \
+            '```'"$(cat drift.log)"'```')"
+          if [[ -n "$existing" ]]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

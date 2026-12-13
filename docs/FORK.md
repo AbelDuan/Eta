@@ -1,0 +1,65 @@
+# Fork 维护说明
+
+本仓库是 [Mangi-11/Eta](https://github.com/Mangi-11/Eta) 的**源码级 fork**：只打补丁，不做品牌拆分。
+包名、应用名、`versionName`、`versionCode` 全部与上游保持一致，方便任何「按包名 + 版本号比对」的
+更新检查直接发现上游发版。
+
+## 版本标识约定
+
+| 项 | 取值 | 位置 |
+| --- | --- | --- |
+| `applicationId` / `namespace` | `io.github.mangi.eta` | `app/build.gradle.kts`，不改 |
+| `versionName` | 与上游同版本，如 `4.0.1` | `app/build.gradle.kts` |
+| `versionCode` 基线 | 与上游同编码，如 `2026121301` | `val publishedVersionCode` |
+| 签名 | 本仓库自有证书 `5c83ce12…e6862` | CI 校验，换证书等于所有用户要重装 |
+
+`versionCode` 实际取 `publishedVersionCode`，仍可用 `-Peta.versionCode=<yyyyMMddNN>` 覆盖，
+但覆盖值不得低于基线（`PackageManager` 不接受降级安装）。CI 不传这个参数，所以发出来的包
+版本号与上游完全一致。
+
+## 本仓库的补丁
+
+上游同版本号 + 自有签名，功能上只加了下面这些，全部集中在 13 个文件里：
+
+| 补丁 | 关键文件 |
+| --- | --- |
+| 语音浮层关闭后任务继续后台执行 | `agent/voice/EtaAssistantOverlayService.kt`（`runScope`、`cancelCurrentRun(keepInBackground)`） |
+| 任务运行与浮层解耦、ASR 证书内置 APK | `agent/voice/LocalAsrBootstrap.kt`、`res/raw/eta_local_ca.crt`、`res/xml/network_security_config.xml` |
+| ExecutionService 销毁时不 drain lease | `agent/runtime/AgentExecutionService.kt`（`onDestroy` 只 `close(emptyList())`） |
+| 折叠屏四角圆角按实际半径绘制 | `agent/overlay/ui/AgentOverlayContent.kt`（`ScreenCornerRadii` 四角分别取半径） |
+| 本地 ASR 自举 | `EtaApp.kt`（`LocalAsrBootstrap.ensure()`） |
+| 签名基线、Debug/Release 同证书 | `app/build.gradle.kts`、`.github/workflows/android-release.yml`、`scripts/verify-signing.sh`、`scripts/rotate-signing.sh`、`scripts/apk-signer-info.py` |
+| 应用内更新检查指向本仓库 Release | `data/update/AppUpdateChecker.kt` |
+
+## 合入上游
+
+```sh
+bash scripts/sync-upstream.sh            # fetch 上游 main → 合并 → 校验版本标识
+bash scripts/sync-upstream.sh --check    # 只比对版本，CI/本地随时可用
+```
+
+冲突处理原则：
+
+1. **版本号、签名、构建配置冲突一律取上游**，本仓库只在自己的补丁文件里保留差异。
+2. 补丁文件的冲突按「补丁语义」保留：例如 `AgentExecutionService.onDestroy` 里上游新增的
+   `unregisterReceiver(lockStateHolder)` 要留，本仓库「不 drain」的语义也要留。
+3. 合完立刻跑 `--check`：版本号没跟上上游就说明这次没合完。
+
+合并后如果上游改了补丁依赖的 API（语音协议、overlay 渲染、lease 生命周期），先修补丁再发版；
+`.github/workflows/pr-check.yml` 会在 PR 上跑 lint + 单测 + Debug 构建，编译不过不会漏。
+
+## 版本漂移提醒
+
+`.github/workflows/upstream-check.yml` 每周一 09:00 比对一次上游版本，漂移时开 issue
+（标题 `上游 Eta 更新到 <versionName>/<versionCode>`），同版本只提醒一次。
+
+## 发版
+
+```sh
+bash scripts/sync-upstream.sh           # 先合上游
+git push origin main                    # 触发 Eta Build（verify + APK）
+git tag v<上游 versionName> && git push origin v<上游 versionName>   # 标签必须等于 v<versionName>
+```
+
+标签构建会再跑一次 `draft-release`，在 Release 草稿里放 `Eta-v<versionName>.apk`；
+手动发布后，App 内更新检查才会看到它。
