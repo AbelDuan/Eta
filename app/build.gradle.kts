@@ -32,7 +32,7 @@ val buildMetadataSuffix = buildMetadata?.let { "+$it" }.orEmpty()
 // 覆盖安装的硬约束：新包的 versionCode 不得小于设备上已安装的版本，否则 PackageManager
 // 直接以 INSTALL_FAILED_VERSION_DOWNGRADE 拒绝。基线取最近一次已安装/已发布的编码，
 // CI 或本地可用 -Peta.versionCode=<yyyyMMddNN> 递增。
-val publishedVersionCode = 2026121301L
+val publishedVersionCode = 2026121601L
 val versionCodeOverride = providers.gradleProperty("eta.versionCode").orNull?.toLongOrNull()
 require(versionCodeOverride == null || versionCodeOverride >= publishedVersionCode) {
     "eta.versionCode=$versionCodeOverride 小于已发布基线 $publishedVersionCode，覆盖安装会被系统拒绝"
@@ -56,7 +56,7 @@ android {
         // CI 用 -Peta.versionCode=... 覆盖，低于 publishedVersionCode（= 上游当前编码）会在配置阶段直接失败。
         versionCode = effectiveVersionCode
         // fork 与上游同版本号：上游发版后，本仓库改这两行即可被应用内更新检查识别。
-        versionName = "4.0.1"
+        versionName = "4.0.2"
 
         ndk {
             // 同时过滤本地与依赖 AAR 的原生库，确保 APK 仅包含 ARM64。
@@ -197,6 +197,7 @@ dependencies {
     implementation(libs.miuix.nav)
     implementation(libs.miuix.preference)
     implementation(libs.androidx.navigationevent)
+    implementation(libs.androidx.webkit)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.activity.compose)
