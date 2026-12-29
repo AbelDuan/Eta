@@ -1,3 +1,6 @@
+import java.io.StringReader
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -5,15 +8,38 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-val releaseStoreFile = System.getenv("ETA_RELEASE_STORE_FILE")
-val releaseStorePassword = System.getenv("ETA_RELEASE_STORE_PASSWORD")
-val releaseKeyAlias = System.getenv("ETA_RELEASE_KEY_ALIAS")
-val releaseKeyPassword = System.getenv("ETA_RELEASE_KEY_PASSWORD")
+val localProperties = Properties().apply {
+    providers.fileContents(rootProject.layout.projectDirectory.file("local.properties"))
+        .asText
+        .orNull
+        ?.let { load(StringReader(it)) }
+}
+
+val versionProperties = Properties().apply {
+    val content = providers.fileContents(rootProject.layout.projectDirectory.file("version.properties"))
+        .asText
+        .orNull
+        ?: error("缺少根目录 version.properties")
+    load(StringReader(content))
+}
+val appVersionCode = versionProperties.getProperty("versionCode")?.trim()?.toIntOrNull()
+    ?: error("version.properties 缺少有效的整数 versionCode")
+val appVersionName = versionProperties.getProperty("versionName")?.trim()?.takeIf { it.isNotEmpty() }
+    ?: error("version.properties 缺少有效的 versionName")
+
+fun signingOption(name: String): String? =
+    providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }
+        ?: localProperties.getProperty(name)?.takeIf { it.isNotBlank() }
+
+val releaseStoreFile = signingOption("ETA_RELEASE_STORE_FILE")
+val releaseStorePassword = signingOption("ETA_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = signingOption("ETA_RELEASE_KEY_ALIAS")
+val releaseKeyPassword = signingOption("ETA_RELEASE_KEY_PASSWORD")
 val hasReleaseSigning = listOf(
     releaseStoreFile,
     releaseStorePassword,
     releaseKeyAlias,
-    releaseKeyPassword
+    releaseKeyPassword,
 ).all { !it.isNullOrBlank() }
 
 java {
@@ -29,16 +55,6 @@ require(buildMetadata == null || buildMetadata.matches(Regex("[0-9A-Za-z.-]+")))
 }
 val buildMetadataSuffix = buildMetadata?.let { "+$it" }.orEmpty()
 
-// 覆盖安装的硬约束：新包的 versionCode 不得小于设备上已安装的版本，否则 PackageManager
-// 直接以 INSTALL_FAILED_VERSION_DOWNGRADE 拒绝。基线取最近一次已安装/已发布的编码，
-// CI 或本地可用 -Peta.versionCode=<yyyyMMddNN> 递增。
-val publishedVersionCode = 2026121301L
-val versionCodeOverride = providers.gradleProperty("eta.versionCode").orNull?.toLongOrNull()
-require(versionCodeOverride == null || versionCodeOverride >= publishedVersionCode) {
-    "eta.versionCode=$versionCodeOverride 小于已发布基线 $publishedVersionCode，覆盖安装会被系统拒绝"
-}
-val effectiveVersionCode = (versionCodeOverride ?: publishedVersionCode).toInt()
-
 android {
     namespace = "io.github.mangi.eta"
     compileSdk {
@@ -52,11 +68,9 @@ android {
         applicationId = "io.github.mangi.eta"
         minSdk = 34
         targetSdk = 37
-        // versionCode 规则：yyyyMMdd + 两位当日序号（01 起），与上游保持一致；
-        // CI 用 -Peta.versionCode=... 覆盖，低于 publishedVersionCode（= 上游当前编码）会在配置阶段直接失败。
-        versionCode = effectiveVersionCode
-        // fork 与上游同版本号：上游发版后，本仓库改这两行即可被应用内更新检查识别。
-        versionName = "4.0.1"
+        // 版本号维护在根目录 version.properties，单独提交版本号更新不触发 main 分支 CI 构建。
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         ndk {
             // 同时过滤本地与依赖 AAR 的原生库，确保 APK 仅包含 ARM64。
@@ -66,32 +80,27 @@ android {
 
     signingConfigs {
         if (hasReleaseSigning) {
+            val rawStorePath = requireNotNull(releaseStoreFile)
+            val resolvedStoreFile = file(rawStorePath).takeIf { it.exists() }
+                ?: rootProject.file(rawStorePath)
             create("release") {
-                storeFile = file(requireNotNull(releaseStoreFile))
+                storeFile = resolvedStoreFile
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
-                // 证书本身不因签名方案变化而变：v2 保底，v3 为将来 apksigner rotate
-                // 生成的 lineage 留出位置（Android 9+ 覆盖安装依赖 v3 的 proof-of-rotation）。
-                enableV1Signing = false
-                enableV2Signing = true
-                enableV3Signing = true
             }
         }
     }
 
     buildTypes {
         debug {
+            applicationIdSuffix = ".debug"
             // 版本名带构建类型标记，设置页与 APK 文件名据此区分 Debug 包
             versionNameSuffix = "-debug" + buildMetadataSuffix
+            // CI 或本地提供发布证书时复用固定签名，确保 Debug 包可连续覆盖安装
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             isMinifyEnabled = false
             isPseudoLocalesEnabled = true
-            // 默认 debug 签名走 runner 的 ~/.android/debug.keystore，每个全新 runner 都会
-            // 重新生成一对密钥，导致上一版 Debug 包永远无法覆盖安装。这里统一钉到同一张
-            // 发布证书，Debug/Release 之间也可以互相覆盖（versionCode 仍需单调）。
-            if (hasReleaseSigning) {
-                signingConfig = signingConfigs.getByName("release")
-            }
         }
         release {
             versionNameSuffix = buildMetadataSuffix
@@ -135,6 +144,10 @@ android {
             excludes += "META-INF/*.kotlin_module"
             excludes += "META-INF/INDEX.LIST"
             excludes += "META-INF/io.netty.versions.properties"
+            // 运行期不读取的库内资源：commons-codec 的人名语音规则、仅完整 kotlin-reflect 使用的内建元数据、协程调试探针
+            excludes += "org/apache/commons/codec/language/**"
+            excludes += "kotlin/**.kotlin_builtins"
+            excludes += "DebugProbesKt.bin"
         }
     }
 
@@ -197,6 +210,7 @@ dependencies {
     implementation(libs.miuix.nav)
     implementation(libs.miuix.preference)
     implementation(libs.androidx.navigationevent)
+    implementation(libs.androidx.webkit)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.activity.compose)

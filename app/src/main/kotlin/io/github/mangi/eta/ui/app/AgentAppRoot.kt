@@ -3,6 +3,8 @@ package io.github.mangi.eta.ui.app
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -32,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +66,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
 import io.github.mangi.eta.agent.device.DeviceLocationProvider
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.terminal.shellQuote
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskDetailScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskEditorScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTasksScreen
@@ -76,6 +80,7 @@ import io.github.mangi.eta.ui.components.ChatImagePreviewHost
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.pane.rememberConversationPaneState
 import io.github.mangi.eta.ui.layout.DockedConversationPaneMinWidth
 import io.github.mangi.eta.ui.layout.DualPaneDividerWidth
 import io.github.mangi.eta.ui.layout.DualPaneMinWidth
@@ -100,6 +105,7 @@ import io.github.mangi.eta.ui.screens.providers.CommunityCatalogProviderScreen
 import io.github.mangi.eta.ui.screens.providers.CommunityCatalogScreen
 import io.github.mangi.eta.ui.screens.providers.ModelProviderDetailScreen
 import io.github.mangi.eta.ui.screens.providers.ModelProviderListScreen
+import io.github.mangi.eta.ui.screens.providers.ProviderModelEditScreen
 import io.github.mangi.eta.ui.screens.backup.DataBackupScreen
 import io.github.mangi.eta.ui.screens.browser.AgentBrowserActivity
 import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
@@ -125,6 +131,7 @@ import io.github.mangi.eta.ui.screens.skills.AgentSkillsScreen
 import io.github.mangi.eta.ui.screens.subagent.SubagentSettingsScreen
 import io.github.mangi.eta.ui.screens.terminal.LinuxEnvironmentScreen
 import io.github.mangi.eta.ui.screens.terminal.LinuxFilesScreen
+import io.github.mangi.eta.ui.screens.terminal.LocalMagpieScreen
 import io.github.mangi.eta.ui.screens.terminal.SharedFoldersScreen
 import io.github.mangi.eta.ui.screens.terminal.TerminalEntryScreen
 import io.github.mangi.eta.ui.screens.terminal.WorkspaceScreen
@@ -333,7 +340,7 @@ fun AgentAppRoot(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    var conversationPaneOpen by rememberSaveable { mutableStateOf(false) }
+    val conversationPaneController = rememberConversationPaneState()
     var dockedPaneExpanded by rememberSaveable { mutableStateOf(true) }
     var conversationRenameTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
     var conversationDeleteTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
@@ -381,11 +388,21 @@ fun AgentAppRoot(
         RuntimeConfigRepository.ensureDefaults(EtaApp.serviceInstance)
     }
 
+    fun closeConversationPane(animate: Boolean = false) {
+        uiScope.launch {
+            if (animate && !isHomeDockedMode) {
+                conversationPaneController.close()
+            } else {
+                conversationPaneController.snapTo(false)
+            }
+        }
+    }
+
     LaunchedEffect(requestedArchivedConversation) {
         val request = requestedArchivedConversation ?: return@LaunchedEffect
         // 外部入口的结果要先导入归档才有会话；找不到时停在当前界面，不切到无关的会话。
         if (agentState.openArchivedConversation(request.source, request.conversationKey)) {
-            conversationPaneOpen = false
+            closeConversationPane(animate = false)
             settingsDetailStack.clear()
             navigator.popToHome()
         }
@@ -394,7 +411,7 @@ fun AgentAppRoot(
 
     LaunchedEffect(requestedScheduledTaskId) {
         val taskId = requestedScheduledTaskId ?: return@LaunchedEffect
-        conversationPaneOpen = false
+        closeConversationPane(animate = false)
         if (isSettingsDualPane && backStack.lastOrNull() == AppRoute.Settings) {
             suppressDetailTransition = false
             detailNavigator.push(AppRoute.ScheduledTaskDetail(taskId))
@@ -409,7 +426,7 @@ fun AgentAppRoot(
         val conversationKey = assistantConversationKey ?: return@LaunchedEffect
         val opened = agentState.openAssistantConversation(conversationKey)
         if (opened) {
-            conversationPaneOpen = false
+            closeConversationPane(animate = false)
             settingsDetailStack.clear()
             // 接管落到主聊天舞台：与主界面同一页面、同一侧边对话列表，不再开独立对话页。
             navigator.popToHome()
@@ -420,7 +437,7 @@ fun AgentAppRoot(
     LaunchedEffect(sharedContent) {
         val request = sharedContent ?: return@LaunchedEffect
         focusManager.clearFocus()
-        conversationPaneOpen = false
+        closeConversationPane(animate = false)
         settingsDetailStack.clear()
         if (backStack.lastOrNull() != AppRoute.Home) {
             navigator.popToHome()
@@ -430,15 +447,11 @@ fun AgentAppRoot(
         onSharedContentAccepted()
     }
 
-    fun pushRoute(
-        route: AppRoute,
-        restoreConversationPaneOnBack: Boolean = conversationPaneOpen,
-    ) {
+    fun pushRoute(route: AppRoute) {
         suppressNavTransition = false
         if (route == AppRoute.Settings && AppRoute.Settings !in backStack) {
             settingsDetailStack.clear()
         }
-        conversationPaneOpen = restoreConversationPaneOnBack
         navigator.push(route)
     }
 
@@ -458,11 +471,12 @@ fun AgentAppRoot(
     }
 
     fun selectConversation(conversationId: String) {
+        val onHome = backStack.lastOrNull() == AppRoute.Home
         focusManager.clearFocus()
         agentState.selectConversation(conversationId)
         settingsDetailStack.clear()
         navigator.popToHome()
-        conversationPaneOpen = false
+        closeConversationPane(animate = onHome)
     }
 
     LaunchedEffect(requestedConversationId) {
@@ -472,11 +486,12 @@ fun AgentAppRoot(
     }
 
     fun createConversation(projectId: String? = null) {
+        val onHome = backStack.lastOrNull() == AppRoute.Home
         focusManager.clearFocus()
         agentState.createConversation(projectId = projectId)
         settingsDetailStack.clear()
         navigator.popToHome()
-        conversationPaneOpen = false
+        closeConversationPane(animate = onHome)
     }
 
     fun removeConversationFromProject(conversation: ConversationSummaryUi) {
@@ -495,6 +510,41 @@ fun AgentAppRoot(
         context.startActivity(AgentBrowserActivity.createIntent(context, sessionKey))
     }
 
+    fun copyConversationId(conversationId: String) {
+        val id = conversationId.trim()
+        if (id.isEmpty()) return
+        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText("conversation_id", id))
+        Toast.makeText(
+            context,
+            resources.getString(R.string.toast_conversation_id_copied),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    SideEffect {
+        agentState.composerHostBridge = AgentAppState.ComposerHostBridge(
+            onOpenTerminal = { openTerminal(agentState.currentConversationProject) },
+            onOpenBrowser = { openConversationBrowser() },
+            onExportCurrentConversation = {
+                val currentId = agentState.conversationPaneState.selectedConversationId
+                    ?: return@ComposerHostBridge
+                val conversation = agentState.conversationPaneState.conversations
+                    .firstOrNull { it.id == currentId } ?: return@ComposerHostBridge
+                conversationExportTarget = conversation
+                conversationExportLauncher.launch(
+                    ConversationMarkdownExporter.defaultFileName(
+                        title = conversation.title.ifBlank { conversation.preview },
+                        fallback = resources.getString(R.string.conversation_export_default_name),
+                    ),
+                )
+            },
+        )
+    }
+    DisposableEffect(agentState) {
+        onDispose { agentState.composerHostBridge = AgentAppState.ComposerHostBridge() }
+    }
+
     @Composable
     fun RoutedShell(
         route: AppRoute,
@@ -511,10 +561,8 @@ fun AgentAppRoot(
             currentRoute = route,
             isCurrentRoute = backStack.lastOrNull() == route,
             conversationPaneState = agentState.conversationPaneState,
-            isConversationPaneOpen = conversationPaneOpen,
+            conversationPaneController = conversationPaneController,
             onBack = { popRoute() },
-            onOpenConversationPane = { conversationPaneOpen = true },
-            onDismissConversationPane = { conversationPaneOpen = false },
             onSearchConversations = { query -> agentState.updateSearchQuery(query) },
             onNewConversation = { createConversation() },
             onOpenTerminal = { openTerminal(currentProject) },
@@ -534,6 +582,9 @@ fun AgentAppRoot(
                         fallback = resources.getString(R.string.conversation_export_default_name),
                     ),
                 )
+            },
+            onConversationCopyId = { conversation ->
+                copyConversationId(conversation.id)
             },
             onConversationDelete = { conversation ->
                 conversationDeleteTarget = conversation
@@ -584,10 +635,7 @@ fun AgentAppRoot(
                     )
                 }
             },
-            onOpenTools = { pushRoute(AppRoute.Tools) },
-            onOpenSkills = { pushRoute(AppRoute.Skills) },
             onOpenScheduledTasks = { pushRoute(AppRoute.ScheduledTasks) },
-            onOpenCharacters = { pushRoute(AppRoute.Characters) },
             onOpenPermissions = { pushRoute(AppRoute.Permissions) },
             onOpenSettings = { pushRoute(AppRoute.Settings) },
             onOpenModelProviders = { pushRoute(AppRoute.ModelProviders) },
@@ -718,7 +766,7 @@ fun AgentAppRoot(
             ) { binding, greeting ->
                 if (currentRoute() == route) {
                     agentState.startCharacterConversation(binding, greeting)
-                    conversationPaneOpen = false
+                    closeConversationPane(animate = false)
                     settingsDetailStack.clear()
                     navigator.popToHome()
                     // 开始新故事直接呈现首页；重置导航呈现态，避免多层退栈扫过角色列表。
@@ -822,11 +870,13 @@ fun AgentAppRoot(
                                 "background" -> {
                                     if (RootAccess.isGranted && Build.MANUFACTURER.lowercase() in setOf("oppo", "realme", "oneplus")) {
                                         uiScope.launch(Dispatchers.IO) {
+                                            val title = shellQuote(resources.getString(R.string.app_name))
+                                            val pkgName = shellQuote(context.packageName)
                                             BoundedRootCommandExecutor(AndroidAgentLogger).use {
                                                 it.execute(
                                                     "am start --user current -n " +
                                                         "com.oplus.battery/com.oplus.powermanager.fuelgaue.PowerControlActivity " +
-                                                        "--es title Eta --es pkgName io.github.mangi.eta --es drainType APP",
+                                                        "--es title $title --es pkgName $pkgName --es drainType APP",
                                                 )
                                             }
                                         }
@@ -967,6 +1017,13 @@ fun AgentAppRoot(
                 onBack = onPop,
             )
         }
+        secondaryEntry<AppRoute.LocalMagpie>(swipeDismiss, showTopBarBackButton) {
+            LocalMagpieScreen(
+                context = context,
+                onNavigate = onPush,
+                onBack = onPop,
+            )
+        }
         secondaryEntry<AppRoute.SharedFolders>(swipeDismiss, showTopBarBackButton) {
             SharedFoldersScreen(
                 context = context,
@@ -1045,7 +1102,7 @@ fun AgentAppRoot(
                         )
                         if (opened) {
                             focusManager.clearFocus()
-                            conversationPaneOpen = false
+                            closeConversationPane(animate = false)
                             settingsDetailStack.clear()
                             navigator.popToHome()
                             navigationResetKey++
@@ -1078,12 +1135,21 @@ fun AgentAppRoot(
         secondaryEntry<AppRoute.ModelProviderDetail>(swipeDismiss, showTopBarBackButton) { route ->
             ModelProviderDetailScreen(
                 providerId = route.providerId,
+                onNavigate = onPush,
                 onBack = onPop,
             )
         }
         secondaryEntry<AppRoute.ModelProviderNew>(swipeDismiss, showTopBarBackButton) { route ->
             ModelProviderDetailScreen(
                 newType = route.providerType,
+                onNavigate = onPush,
+                onBack = onPop,
+            )
+        }
+        secondaryEntry<AppRoute.ModelEditor>(swipeDismiss, showTopBarBackButton) { route ->
+            ProviderModelEditScreen(
+                providerId = route.providerId,
+                modelId = route.modelId,
                 onBack = onPop,
             )
         }
@@ -1196,7 +1262,14 @@ fun AgentAppRoot(
                                     isLoadingConversation = agentState.isLoadingConversation,
                                     conversationLoadFailed = agentState.conversationLoadFailed,
                                     historyLoadState = agentState.historyLoadState,
-                                    isDrawerOpen = !isHomeDockedMode && conversationPaneOpen,
+                                    isDrawerOpen = !isHomeDockedMode &&
+                                        (conversationPaneController.isOpen || conversationPaneController.isRevealed),
+                                    onBrowserCompanionVisibilityChanged = { visible ->
+                                        // 840–1180dp 宽屏打开伴随浏览器时自动礼让折叠左侧会话栏，避免三栏过度挤压聊天区。
+                                        if (visible && isHomeDockedMode && windowWidthDp < 1180.dp) {
+                                            dockedPaneExpanded = false
+                                        }
+                                    },
                                     emptyContent = activeProject?.let { project ->
                                         { emptyModifier ->
                                             ProjectEmptyChatState(
@@ -1647,7 +1720,7 @@ fun AgentAppRoot(
                         if (request.openAfterCreate) {
                             settingsDetailStack.clear()
                             navigator.popToHome()
-                            conversationPaneOpen = false
+                            closeConversationPane(animate = false)
                         }
                         if (request.moveConversationIdsAfterCreate.isNotEmpty()) {
                             Toast.makeText(
@@ -1878,6 +1951,7 @@ internal fun AppRoute.isSettingsDetailRoute(): Boolean = when (this) {
     AppRoute.DataBackup,
     AppRoute.Memory,
     AppRoute.LinuxEnvironment,
+    AppRoute.LocalMagpie,
     AppRoute.SharedFolders,
     is AppRoute.LinuxFiles,
     AppRoute.ModelProviders,
@@ -1889,5 +1963,6 @@ internal fun AppRoute.isSettingsDetailRoute(): Boolean = when (this) {
     AppRoute.McpServerCalls,
     is AppRoute.ModelProviderDetail,
     is AppRoute.ModelProviderNew,
+    is AppRoute.ModelEditor,
     -> true
 }

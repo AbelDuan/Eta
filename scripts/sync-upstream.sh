@@ -27,28 +27,42 @@ fetch_upstream() {
   fi
 }
 
-# 读出版本标识，输出 "<versionName> <versionCode>"
-read_version() {
+# 解析 version.properties（上游 4.0.2 起版本号收口到这里）：输出 "<versionName> <versionCode>"
+parse_props_version() {
+  awk -F= '
+    /^[[:space:]]*versionName[[:space:]]*=/ { n=$2 }
+    /^[[:space:]]*versionCode[[:space:]]*=/ { c=$2 }
+    END { gsub(/[[:space:]]/, "", n); gsub(/[[:space:]_]/, "", c); print n, c }
+  '
+}
+
+# 老版本（4.0.1 及之前）版本号写在 app/build.gradle.kts 里
+parse_gradle_version() {
   local file="$1" name code
   name="$(sed -n 's/^ *versionName = "\(.*\)".*/\1/p' "$file" | head -1)"
-  # 上游是字面值 versionCode = <n>；本仓库改成 effectiveVersionCode，字面值落在基线里
   code="$(sed -n 's/^ *versionCode = \([0-9][0-9_]*\).*/\1/p' "$file" | head -1)"
-  if [[ -z "$code" ]]; then
-    code="$(sed -n 's/^val publishedVersionCode = \([0-9][0-9_]*\).*/\1/p' "$file" | head -1)"
-  fi
   printf '%s %s\n' "$name" "${code//_/}"
 }
 
 upstream_version() {
+  local props
+  if props="$(git show upstream/main:version.properties 2>/dev/null)"; then
+    printf '%s\n' "$props" | parse_props_version
+    return
+  fi
   local file
   file="$(mktemp)"
   git show upstream/main:app/build.gradle.kts > "$file"
-  read_version "$file"
+  parse_gradle_version "$file"
   rm -f "$file"
 }
 
 local_version() {
-  read_version app/build.gradle.kts
+  if [[ -f version.properties ]]; then
+    parse_props_version < version.properties
+  else
+    parse_gradle_version app/build.gradle.kts
+  fi
 }
 
 compare() {
@@ -79,10 +93,8 @@ case "${1:-}" in
       if ! compare; then
         cat >&2 <<'EOF'
 
-合并已完成，但版本标识还停在上一个上游版本。请按上游同步这两处后重新提交：
-  app/build.gradle.kts
-    val publishedVersionCode = <上游 versionCode>
-    versionName = "<上游 versionName>"
+合并已完成，但版本标识还停在上一个上游版本。把 version.properties 对齐上游后重新提交：
+  git checkout upstream/main -- version.properties
 EOF
         exit 1
       fi
