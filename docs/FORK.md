@@ -18,6 +18,27 @@
 （`app/build.gradle.kts` 与上游完全相同）；CI 也去掉了上游在非标签构建上追加的 `+<sha>`
 构建元数据，所以装到设备上的 `versionName` / `versionCode` 与上游完全一致。
 
+## 签名材料（必须长期保存）
+
+所有后续版本都用**同一张证书**，换了证书老用户就不能直接覆盖安装。签名材料有三份存处：
+
+| 存处 | 内容 |
+| --- | --- |
+| 本机 `/root/.dsh/keystore/eta-fork.jks`（600）+ `.eta-fork.pass`（600） | 权威副本；口令同时记在 `~/.dsh/ACCOUNT.md` |
+| 共享备份 `/sdcard/Download/DSH-Go/backups/Eta-fork/keystore/eta-fork.jks` | 同文件副本，**口令不入共享存储** |
+| GitHub 仓库 Secrets（`ETA_RELEASE_KEYSTORE_BASE64` / `ETA_RELEASE_STORE_PASSWORD` / `ETA_RELEASE_KEY_ALIAS` / `ETA_RELEASE_KEY_PASSWORD`） | CI 每次构建用 |
+
+校验值（换机/恢复后先核对）：
+
+- keystore 文件 SHA-256：`38a6a3ae72db285d11be1e62d8ba2c045fe91f2efb3ef534b1d22131806c51df`
+- 证书 SHA-256：`78d6d0e999f2ae4d0790ed09101dad3a68f287919f5a73a66a22f17f596b6661`
+- alias：`etafork`（store 与 key 口令相同，PKCS12）
+
+CI 的「验证并整理 APK」步骤用上面的证书指纹硬校验，任何换证书都会直接失败。
+恢复机器后：把 keystore 放回 `/root/.dsh/keystore/eta-fork.jks`，口令写回
+`~/.dsh/ACCOUNT.md`；GitHub Secrets 若丢失，用 `gh secret set` 或 API 重新写入
+（keystore 做 base64，alias 与口令照上表）。
+
 ## 本仓库的补丁
 
 上游同版本号 + 自有签名，功能上只加了下面这些，全部集中在 15 个文件里：
