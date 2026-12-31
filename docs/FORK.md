@@ -73,3 +73,13 @@ git tag v<上游 versionName> && git push origin v<上游 versionName>   # 标�
 推送注意：本机推 `github.com` 时大包会被中断（`GnuTLS recv error` / `Empty reply from server`），
 必须先设 `git config http.postBuffer 1048576` 让 git 走分块传输；认证用 `~/.dsh/ACCOUNT.md`
 里的 PAT（`https://x-access-token:<PAT>@github.com/AbelDuan/Eta.git`），不要把 token 写进 `.git/config` 长期留存。
+
+## 换签名证书时的一次性处理（2027-01-01）
+
+同包名换签名更新时，系统会对包自己声明的签名权限做重声明校验，报
+`INSTALL_FAILED_DUPLICATE_PERMISSION`（`CONTROL_ACCESSIBILITY_PROTECTION` /
+`CONTROL_ASSISTANT_SELECTION`，以及 AndroidX 注入的 `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`）。
+当次做法：CI 产物用 apktool 解包，把两个自定义权限名（manifest 与 dex 常量同步、同长度改名为
+`io.github.mangi.eta.forkpermxx.CONTROL_*`，并重算 dex 的 SHA-1/校验和）避开重声明，删掉 dex
+里没用到的 `DYNAMIC_RECEIVER` 声明，再签名安装（跨签名校验由 CorePatch 的 bypass_verification 放行）。
+这一次装上去之后就归新证书了，后续 CI 产物直接覆盖安装即可。
