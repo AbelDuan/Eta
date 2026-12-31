@@ -1,6 +1,8 @@
 # Fork 维护说明
 
 本仓库是 [Mangi-11/Eta](https://github.com/Mangi-11/Eta) 的**源码级 fork**：只打补丁，不做品牌拆分。
+
+> 2027-01-01：GitHub 对 public fork 自动禁用了 Actions（fork 级开关，API 改不动）。仓库已迁成独立仓库（同名 `AbelDuan/Eta`，非 fork），签名换成新的 fork 证书 `eta-fork.jks`，旧 fork 留在 `AbelDuan/Eta-fork-legacy` 备查。同步上游仍靠 `upstream` remote，不受影响。
 包名、应用名、`versionName`、`versionCode` 全部与上游保持一致，方便任何「按包名 + 版本号比对」的
 更新检查直接发现上游发版。
 
@@ -10,7 +12,7 @@
 | --- | --- | --- |
 | `applicationId` / `namespace` | `io.github.mangi.eta` | `app/build.gradle.kts`，不改 |
 | `versionName` / `versionCode` | 与上游同版本，如 `4.0.3` / `2026122601` | 根目录 `version.properties`，与上游逐字一致 |
-| 签名 | 本仓库自有证书 `5c83ce12…e6862` | CI 校验，换证书等于所有用户要重装 |
+| 签名 | 本仓库自有证书 `78d6d0e9…6b6661` | CI 校验，换证书等于所有用户要重装 |
 
 上游 4.0.2 起把版本号收口到 `version.properties`，本仓库直接沿用这份文件、不做覆盖或改写
 （`app/build.gradle.kts` 与上游完全相同）；CI 也去掉了上游在非标签构建上追加的 `+<sha>`

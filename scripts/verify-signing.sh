@@ -7,7 +7,7 @@
 set -euo pipefail
 
 # 基线：在设备上执行 apksigner verify --print-certs 得到的证书 SHA-256（小写、无冒号）
-EXPECTED_CERT_SHA256="5c83ce1289c65874782b9ebdbafe6ff97d5cda3d2a83fc9990e2f010991e6862"
+EXPECTED_CERT_SHA256="78d6d0e999f2ae4d0790ed09101dad3a68f287919f5a73a66a22f17f596b6661"
 EXPECTED_SUBJECT_HINT="CN=Eta Mod"
 
 APKSIGNER="${APKSIGNER:-apksigner}"
