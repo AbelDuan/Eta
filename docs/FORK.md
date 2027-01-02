@@ -52,6 +52,7 @@ CI 的「验证并整理 APK」步骤用上面的证书指纹硬校验，任何�
 | 本地 ASR 自举 | `EtaApp.kt`（`LocalAsrBootstrap.ensure()`） |
 | 签名基线（CI 证书硬校验） | `.github/workflows/android-release.yml`、`scripts/verify-signing.sh`、`scripts/rotate-signing.sh`、`scripts/apk-signer-info.py` |
 | 应用内更新检查指向本仓库 Release | `data/update/AppUpdateChecker.kt` |
+| 通知只刷关键节点（思考/调工具/流式回答统一显示「思考中」且不重复通知） | `agent/runtime/AgentExecutionService.kt`、`ExecutionNotificationContent.kt`（`toNotificationStatus()`） |
 
 ## 合入上游
 

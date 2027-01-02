@@ -41,6 +41,9 @@ internal class AgentExecutionService : Service() {
      * 息屏时键盘锁可能延迟上锁，故 SCREEN_OFF 即视为锁定，直到 USER_PRESENT 或亮屏且未上锁。
      */
     private var lockScreenRedacted = false
+
+    /** 上一次真正 notify 出去的渲染输入；内容没变就不再重复通知。 */
+    private var lastPostedNotification: List<Any?>? = null
     private val lockStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
@@ -85,8 +88,10 @@ internal class AgentExecutionService : Service() {
         if (foregroundActive || startRejected) return
         leases.attachOwner(owner)
         try {
-            startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            val content = currentContent()
+            startForeground(NOTIFICATION_ID, notification(content), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             foregroundActive = true
+            lastPostedNotification = notificationSignature(content)
         } catch (failure: RuntimeException) {
             startRejected = true
             AndroidAgentLogger.warn("Execution service foreground failed: type=${failure.safeLogType()}")
@@ -127,16 +132,32 @@ internal class AgentExecutionService : Service() {
     private fun refreshNotification() {
         if (leases.closeOwnerIfIdle(owner)) {
             foregroundActive = false
+            lastPostedNotification = null
             stopForeground(STOP_FOREGROUND_REMOVE)
             // acquire 可能在其他线程发起 startForegroundService：按 startId 停止，有新启动时保留服务并由其 onStartCommand 重新进入前台
             stopSelf(lastStartId)
         } else {
-            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
+            val content = currentContent()
+            val signature = notificationSignature(content)
+            if (signature != lastPostedNotification) {
+                lastPostedNotification = signature
+                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(content))
+            }
         }
     }
 
-    private fun notification(): Notification {
-        val status = runStatus
+    private fun currentContent(): ExecutionNotificationContent {
+        val taskCount = if (activeRunCount > 0) activeRunCount else leases.count()
+        return ExecutionNotificationContent.of(resources, runStatus, taskCount, currentTaskTitle, backgroundCommandLabels)
+    }
+
+    /** 通知渲染依赖的全部输入；任一变化才需要重新 notify。 */
+    private fun notificationSignature(content: ExecutionNotificationContent): List<Any?> = listOf(
+        content, lockScreenRedacted, suppressLiveUpdate,
+        currentConversationId, currentArchivedSource, currentArchivedKey,
+    )
+
+    private fun notification(content: ExecutionNotificationContent): Notification {
         val conversationIdSnapshot = currentConversationId
         val archivedSourceSnapshot = currentArchivedSource
         val archivedKeySnapshot = currentArchivedKey
@@ -164,8 +185,6 @@ internal class AgentExecutionService : Service() {
             this, 1, Intent(this, AgentExecutionService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val taskCount = if (activeRunCount > 0) activeRunCount else leases.count()
-        val content = ExecutionNotificationContent.of(resources, status, taskCount, currentTaskTitle, backgroundCommandLabels)
         val tap = if (content.kind == ExecutionNotificationContent.Kind.BACKGROUND_COMMANDS) {
             PendingIntent.getActivity(
                 this, 2,
@@ -251,7 +270,9 @@ internal class AgentExecutionService : Service() {
             suppressLiveUpdate: Boolean = false,
         ) {
             mainHandler.post {
-                runStatus = status
+                // 思考/调工具/流式回答等过程态统一收敛成「思考中」；只有关键节点才改变通知内容。
+                val notificationStatus = status.toNotificationStatus()
+                runStatus = notificationStatus
                 this.activeRunCount = activeRunCount
                 currentConversationId = conversationId
                 currentArchivedSource = archivedSource
@@ -259,7 +280,7 @@ internal class AgentExecutionService : Service() {
                 currentTaskTitle = taskTitle
                 this.suppressLiveUpdate = suppressLiveUpdate
                 val count = if (activeRunCount > 0) activeRunCount else leases.count()
-                val content = ExecutionNotificationContent.of(context.resources, status, count, taskTitle, backgroundCommandLabels)
+                val content = ExecutionNotificationContent.of(context.resources, notificationStatus, count, taskTitle, backgroundCommandLabels)
                 val signature = listOf(
                     content, conversationId, archivedSource, archivedKey, suppressLiveUpdate,
                 ).joinToString("|")

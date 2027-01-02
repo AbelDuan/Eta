@@ -83,6 +83,24 @@ internal data class ExecutionNotificationContent(
     }
 }
 
+/**
+ * 通知只呈现关键节点：思考、调用工具、流式回答等过程态统一收敛为「思考中」，
+ * 避免状态在过程态之间来回切换时反复刷新通知；暂停、完成、失败、停止等节点保持原样。
+ */
+internal fun AgentOverlayStatus?.toNotificationStatus(): AgentOverlayStatus? = when (this) {
+    null -> null
+    is AgentOverlayStatus.RunningTool,
+    is AgentOverlayStatus.HostedToolRunning,
+    AgentOverlayStatus.Reasoning,
+    AgentOverlayStatus.GeneratingAnswer,
+    AgentOverlayStatus.Continuing,
+    AgentOverlayStatus.SupplementReceived,
+    AgentOverlayStatus.Finishing,
+    AgentOverlayStatus.Stopping,
+    -> AgentOverlayStatus.Reasoning
+    else -> this
+}
+
 /** 优先展示用户可见的模型显示名；未配置时取模型 ID 末段（去掉 provider/ 前缀）。 */
 internal fun executionModelLabel(modelDisplayName: String, model: String): String {
     val preferred = executionTaskSummary(modelDisplayName)

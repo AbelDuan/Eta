@@ -94,13 +94,14 @@ class AgentExecutionServiceTest {
             assertNull(notification.extras.getString(Notification.EXTRA_TEMPLATE))
             assertLiveUpdateEligible(notification)
             assertEquals(MODEL_TITLE, notification.title())
-            val expectedText = context.getString(R.string.tool_tap_element)
+            // 过程态（调用工具）统一显示为「思考中」，工具名不进入通知
+            val expectedText = context.getString(R.string.overlay_reasoning)
             assertEquals(expectedText, notification.text())
             assertNull(notification.getLargeIcon())
             // 不启用 Chronometer，避免 ColorOS 流体云用计时器独占正文槽位导致动作文案消失。
             assertFalse(notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
             assertFalse(notification.extras.getBoolean(Notification.EXTRA_SHOW_WHEN))
-            assertEquals(context.getString(R.string.execution_chip_running), notification.extras.getString("android.shortCriticalText"))
+            assertEquals(context.getString(R.string.overlay_reasoning), notification.extras.getString("android.shortCriticalText"))
             assertTrue(notification.actions.isNullOrEmpty())
             assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
             val publicVersion = requireNotNull(notification.publicVersion)
@@ -151,7 +152,7 @@ class AgentExecutionServiceTest {
             shadowOf(Looper.getMainLooper()).idle()
             val lockedRun = activeNotification(context)
             assertEquals(MODEL_TITLE, lockedRun.title())
-            assertEquals(context.getString(R.string.tool_web_search), lockedRun.text())
+            assertEquals(context.getString(R.string.overlay_reasoning), lockedRun.text())
             assertLiveUpdateEligible(lockedRun)
 
             // 切回仅后台命令的普通通知时，息屏态仍隐藏原始命令文本，解锁后恢复。
